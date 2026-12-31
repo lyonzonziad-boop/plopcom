@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VidéoDex</title>
+<style>
+:root{--bg:#e9ecf5;--p:#fff;--t:#161a33;--a:#3d35c8;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#12142a;--p:#1e2140;--t:#eef0ff;--a:#9c95ff;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--t);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:20px}
+h1{font-size:2.4rem;margin:0;letter-spacing:-.03em}
+button,input{font:inherit;padding:9px 14px;border-radius:8px;border:2px solid var(--a);background:var(--p);color:var(--t)}
+button{cursor:pointer}button.on{background:var(--a);color:var(--bg)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;align-items:center}
+#key{flex:1;min-width:220px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}
+.c{background:var(--p);border:5px solid var(--r);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px}
+.c .img{aspect-ratio:16/9;border-radius:6px;background:var(--r) center/cover}
+.c b{font-size:.9rem;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-height:2.9em}
+.c small{opacity:.75}.c a{color:var(--a)}
+.c button{padding:4px;font-size:.85rem}
+#msg{min-height:1.5em;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>VidéoDex</h1>
+<p>Ouvre des paquets, collectionne des vidéos YouTube et fais-les s’affronter.</p>
+<div class="row">
+<button id="open" class="on">Ouvrir un paquet (5 cartes)</button>
+<button id="col">Ma collection</button>
+<span id="info"></span>
+</div>
+<p id="msg" role="status"></p>
+<div id="grid"></div>
+</main>
+<script>
+const R=[['Commune',0,'#8a8fa6',5],['Peu commune',1e3,'#2e9e63',10],['Rare',1e4,'#2778d6',25],['Super rare',1e5,'#8e44c9',60],['Ultra rare',1e6,'#d63f7a',150],['Légendaire',1e7,'#d99a00',500]];
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let S=load('vdx',{coins:100,col:[],pool:[]}), busy=false;
+const rar=v=>R.filter(r=>v>=r[1]).pop();
+const atk=c=>Math.round(Math.log10(c.v+10)*100);
+const def=c=>Math.round(Math.min(c.l/(c.v||1),.1)*5000)+100;
+const pick=a=>a[Math.random()*a.length|0];
+const say=t=>$('msg').textContent=t;
+const save=()=>{store('vdx',S);$('info').textContent=`${S.coins} pièces, ${S.col.length} cartes`};
+
+async function getPack(){
+  const r=await fetch('api/pack');
+  const j=await r.json();
+  if(!r.ok)throw Error(j.error);
+  return j.sort(()=>Math.random()-.5).slice(0,5);
+}
+function el(tag,text,parent){const e=document.createElement(tag);if(text)e.textContent=text;parent?.append(e);return e}
+function card(c,owned){
+  const r=rar(c.v), d=el('article');d.className='c';d.style.setProperty('--r',r[2]);
+  const im=el('div','',d);im.className='img';if(c.img)im.style.backgroundImage=`url("${c.img}")`;
+  el('b',c.t,d);el('small',c.ch,d);
+  el('small',`${r[0]}, ${c.v.toLocaleString('fr')} vues`,d);
+  el('small',`Attaque ${atk(c)} / Défense ${def(c)}`,d);
+  if(!c.d){const a=el('a','Regarder sur YouTube',d);a.href='https://youtu.be/'+encodeURIComponent(c.id);a.target='_blank';a.rel='noopener'}
+  if(owned){
+    el('button','Combattre',d).onclick=()=>duel(c);
+    el('button',`Vendre (${r[3]} pièces)`,d).onclick=()=>{S.col.splice(S.col.indexOf(c),1);S.coins+=r[3];save();collection()};
+  }
+  return d;
+}
+function collection(){
+  say(S.col.length?'':'Ta collection est vide. Ouvre un premier paquet.');
+  $('grid').replaceChildren(...[...S.col].sort((a,b)=>b.v-a.v).map(c=>card(c,true)));
+}
+function duel(c){
+  const o=pick(S.pool.length?S.pool:S.col);
+  const mine=atk(c)-def(o)/2+Math.random()*100, his=atk(o)-def(c)/2+Math.random()*100;
+  const win=mine>his;if(win)S.coins+=40;save();
+  say(win?'Victoire ! Tu gagnes 40 pièces.':'Défaite. Essaie une autre carte.');
+  $('grid').replaceChildren(card(c),card(o));
+  scrollTo(0,0);
+}
+$('open').onclick=async()=>{
+  if(busy)return;
+  if(S.coins<20)return say('Il te faut 20 pièces. Vends une carte ou gagne un duel.');
+  busy=true;say('Ouverture du paquet…');
+  try{
+    const got=await getPack();
+    S.pool=[...got,...S.pool].slice(0,100);
+    S.coins-=20;S.col.push(...got);save();say('Voici tes nouvelles cartes.');
+    $('grid').replaceChildren(...got.map(c=>card(c)));
+  }catch(e){say('Impossible d’ouvrir le paquet : '+e.message)}
+  busy=false;
+};
+$('col').onclick=collection;
+save();
+</script>
+</body>
+</html>
